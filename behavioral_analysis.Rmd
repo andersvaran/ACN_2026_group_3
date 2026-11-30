@@ -1,0 +1,691 @@
+---
+title: "Participant behaviour data analysis"
+output: html_document
+date: "2026-04-26"
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+## Global options
+options(max.print="75")
+
+library(dplyr)
+library(tidyverse)
+library(lme4)
+library(ggplot2)
+library(stringr)
+library(MuMIn)
+```
+
+## Loading in the data for all participants 
+```{r}
+# getting data for all participants
+src_folder <- "/work/behav"
+
+fs <- list.files(
+  path = src_folder,
+  pattern = "\\.csv$",
+  full.names = TRUE
+)
+
+
+df_list <- lapply(fs, read.csv)
+
+# checking if the data frames have equal number of columns and rows
+for(df in df_list){
+  print(paste("ncol:", ncol(df), "nrow:", nrow(df)))
+}
+```
+## Since the first two participants have different count of columns we need to fix that
+
+1. First we will check if the column names are the same for the rest of the particpants
+
+```{r}
+col_name_list <- c()
+
+for(df in df_list[3:8]){
+  col_name_list <- c(col_name_list, unlist(colnames(df)))
+}
+
+table(col_name_list)
+```
+The rest of the data has identical structure so we will try and fix the data frames for the first two particpants
+
+```{r}
+col_name_list <- c()
+
+for(df in df_list[1:2]){
+  col_name_list <- c(col_name_list, unlist(colnames(df)))
+}
+
+print(table(col_name_list))
+
+```
+We need to remove column X
+
+```{r}
+print(unique(df_list[[1]]$X))
+print(unique(df_list[[2]]$X))
+
+df_list[[1]] <- df_list[[1]] %>%
+  select(-X)
+
+df_list[[2]] <- df_list[[2]] %>%
+  select(-X)
+
+```
+We will now combine all the dataframes into one
+
+
+
+```{r}
+# the subject column has to be changed for the first 4 groups
+for(df in df_list){
+  print(paste("subject class:",class(df$subject), "subject:", unique(df$subject)))
+}
+
+# we will find all the subject numbers from the file links and replace the current subjects
+all_subject_idx <- sub("_.*", "", basename(fs))
+print(all_subject_idx)
+
+df_list <- Map(function(df, id) {
+  df$subject <- rep(id, nrow(df))
+  df
+}, df_list, all_subject_idx)
+
+for(df in df_list){
+  print(paste("subject class:",class(df$subject), "subject:", unique(df$subject)))
+}
+
+# now we can combine them
+
+full_df <- bind_rows(df_list)
+```
+
+## We will now check the distribution of correct and incorrect guesses for each PAS score. 
+
+```{r}
+# we will first create a coded correct / incorrect column
+full_df$correct <- ifelse(full_df$target_type == full_df$objective_response, 1, 0)
+```
+
+```{r}
+score_accuracy <- full_df %>%
+  group_by(subject ,subjective_response)%>%
+  summarise(
+    correct_percent <- round(mean(correct, na.rm = TRUE)*100, 2)
+  )
+
+colnames(score_accuracy) <- c("subject", "score", "accuracy")
+```
+
+```{r}
+PAS_accuracy_plt <- score_accuracy %>%
+  ggplot(aes(x=score))+
+  geom_point(aes(y=accuracy, colour = subject))+
+  geom_line(aes(y=accuracy, colour = subject))+
+  geom_hline(yintercept = 50,
+             linetype = "dashed",
+             color = "black")+
+  labs(title = "Accuracy for each PAS score for each subject",
+       x="PAS",
+       y="Percent accurate",
+       colour="Participant id")+
+  theme_minimal()+
+  ylim(0,100)+
+  theme(legend.position = "bottom") 
+
+ggsave(
+  filename = "PAS_accuracy.jpg",
+  plot = PAS_accuracy_plt,
+  width = 8,
+  height = 6,
+  units = "in",
+  dpi = 300
+)
+```
+
+
+```{r}
+PAS_count_df <- full_df %>%
+  group_by(staircase_number, subjective_response)%>%
+  summarise(PAS_count = n(), .groups = "drop")
+```
+
+```{r}
+PAS_count_plt <- PAS_count_df %>%
+  ggplot(aes(x=subjective_response))+
+  geom_point(aes(y=PAS_count, colour = as.factor(staircase_number)))+
+  geom_line(aes(y=PAS_count, colour = as.factor(staircase_number)))+
+  labs(title="PAS score counts across all trials",
+       x="PAS", 
+       y="Score Count",
+       color= "Experiment Block")+
+  theme_minimal()+
+  theme(legend.position = "bottom") 
+ggsave(
+  filename = "PAS_count.jpg",
+  plot = PAS_count_plt,
+  width = 8,
+  height = 6,
+  units = "in",
+  dpi = 300
+)
+```
+
+
+
+```{r}
+for(i in unique(score_accuracy$subject)){
+  i_set <- subset(score_accuracy, score_accuracy$subject==i)
+  print(paste("The accuracy for subject", i, " for PAS 1:", i_set$accuracy[i_set$score == 1],"for PAS 4:", i_set$accuracy[i_set$score == 4]))
+}
+```
+
+## Checking the accuracy between the begining and end of the experiment 
+
+
+```{r}
+score_accuracy_b <- full_df %>%
+  subset(staircase_number <= 4)%>%
+  group_by(subject ,subjective_response)%>%
+  summarise(
+    correct_percent <- round(mean(correct, na.rm = TRUE)*100, 2)
+  )
+score_accuracy_e <- full_df %>%
+  subset(staircase_number >= 5)%>%
+  group_by(subject ,subjective_response)%>%
+  summarise(
+    correct_percent <- round(mean(correct, na.rm = TRUE)*100, 2)
+  )
+
+colnames(score_accuracy_b) <- c("subject", "score", "accuracy")
+colnames(score_accuracy_e) <- c("subject", "score", "accuracy")
+```
+
+```{r}
+for(i in unique(score_accuracy_b$subject)){
+  i_set <- subset(score_accuracy_b, score_accuracy_b$subject==i)
+  print("Accuracy for the begining of the experiemnt")
+  print(paste("The accuracy for subject", i, " for PAS 1:", i_set$accuracy[i_set$score == 1],"for PAS 4:", i_set$accuracy[i_set$score == 4]))
+}
+```
+
+```{r}
+for(i in unique(score_accuracy_e$subject)){
+  i_set <- subset(score_accuracy_e, score_accuracy_e$subject==i)
+  print("Accuracy for the end of the experiemnt")
+  print(paste("The accuracy for subject", i, " for PAS 1:", i_set$accuracy[i_set$score == 1],"for PAS 4:", i_set$accuracy[i_set$score == 4]))
+}
+```
+## Across subjects
+```{r}
+score_accuracy %>%
+  group_by(score)%>%
+  summarise(
+    mean <- round(mean(accuracy), 2)
+  )
+
+```
+
+```{r}
+score_accuracy_b %>%
+  group_by(score)%>%
+  summarise(
+    mean <- round(mean(accuracy), 2)
+  )
+```
+
+```{r}
+score_accuracy_e %>%
+  group_by(score)%>%
+  summarise(
+    mean <- round(mean(accuracy), 2)
+  )
+```
+
+
+## We will now filter out all of the incorrect responses
+```{r}
+full_df$subjective_response <- as.factor(full_df$subjective_response)
+full_df$objective_response <- as.factor(full_df$objective_response)
+full_df$subject <- as.factor(full_df$subject)
+```
+
+```{r}
+full_df_corr <- subset(full_df, full_df$correct == 1)
+full_df_corr <- select(full_df_corr, -correct)
+```
+
+
+## We are going to check the distribution of the data
+
+```{r}
+PAS_count <- full_df %>%
+  count(subject, subjective_response, name = "PAS_count")
+
+PAS_count_corr <- full_df_corr %>%
+  count(subject, subjective_response, name = "PAS_count")
+```
+
+
+
+## First we will filter out the outliers
+
+```{r}
+df_no_outliers <- data.frame(matrix(nrow=0, ncol = length(colnames(full_df_corr))))
+colnames(df_no_outliers) <- colnames(full_df_corr)
+```
+
+
+```{r}
+
+for (i in unique(full_df_corr$subject)) {
+subj_set <- subset(full_df_corr, full_df_corr$subject == i)
+x <- subj_set$objective_response_time_ms
+
+#find Q1, Q3, and interquartile range for values in column A
+Q1 <- quantile(x, .25)
+Q3 <- quantile(x, .75)
+IQR <- IQR(x)
+
+#only keep rows in dataframe that have values within 1.5*IQR of Q1 and Q3
+no_outliers <- subset(subj_set, x> (Q1 - 1.5*IQR) & x< (Q3 + 1.5*IQR))
+
+PAS_scores <- unique(no_outliers$subjective_response)
+
+for(score in PAS_scores){
+  PAS_set <- subset(no_outliers, no_outliers$subjective_response == score)
+  
+  y <- PAS_set$subjective_response_time_ms
+  
+  
+  
+  Q1y <- quantile(y, .25)
+  Q3y <- quantile(y, .75)
+  IQRy <- IQR(y)
+  df_no_outliers <- rbind(df_no_outliers, subset(PAS_set, y> (Q1y - 1.5*IQRy) & y< (Q3y + 1.5*IQRy)))
+}
+
+#view row and column count of new data frame
+# dim(no_outliers) 
+}
+```
+
+```{r}
+print(paste("We have dropped", round(100 - (nrow(df_no_outliers)/nrow(full_df))*100, 2), "% of the rows"))
+```
+
+
+### Fixation duration (ms)
+
+```{r}
+# Across participants 
+
+qqnorm(df_no_outliers$subjective_response_time_ms)
+qqline(df_no_outliers$subjective_response_time_ms)
+
+shapiro.test(df_no_outliers$subjective_response_time_ms)
+
+```
+
+```{r}
+# Per participant
+for (i in unique(df_no_outliers$subject)) {
+  subj_set <- subset(df_no_outliers, df_no_outliers$subject == i)
+  PAS_scores <- unique(subj_set$subjective_response)
+  for(score in PAS_scores){
+    PAS_set <- subset(subj_set, subj_set$subjective_response == score)
+     x <- log(PAS_set$subjective_response_time_ms)
+  x <- x[!is.na(x)]
+  qqnorm(x, main = paste("Subject", i))
+  qqline(x)
+  print(paste("Normality Test for subject", i, "and PAS score", score, "is:", list(shapiro.test(x))))
+  }
+}
+```
+
+```{r}
+df_no_outliers %>% 
+  ggplot(aes(x = log(subjective_response_time_ms), colour = as.factor(subjective_response)))+
+  geom_density()+
+  facet_wrap(vars(subject))+
+  theme_minimal()
+```
+
+```{r}
+# Per participant
+for (i in unique(df_no_outliers$subject)) {
+  subj_set <- subset(df_no_outliers, df_no_outliers$subject == i)
+  x <- log(subj_set$objective_response_time_ms)
+  x <- x[!is.na(x)]
+  qqnorm(x, main = paste("Subject", i))
+  qqline(x)
+  print(paste("Normality Test for subject", i, "and PAS score", score, "is:", list(shapiro.test(x))))
+}
+```
+
+```{r}
+df_no_outliers %>% 
+  ggplot(aes(x = log(objective_response_time_ms), colour = as.factor(objective_response)))+
+  geom_density()+
+  facet_wrap(vars(subject))+
+  theme_minimal()
+```
+
+## First model
+
+```{r}
+m0null <- lmer(log(subjective_response_time_ms) ~ 1  + (1 | subject), data = df_no_outliers)
+
+summary(m0null)
+r.squaredGLMM(m0null)
+```
+
+
+```{r}
+m01 <- lmer(log(subjective_response_time_ms) ~ subjective_response  + (1 | subject), data = df_no_outliers)
+
+summary(m01)
+r.squaredGLMM(m01)
+
+```
+
+```{r}
+AIC(m0null, m01)
+BIC(m0null, m01)
+```
+
+```{r}
+anova(m0null, m01)
+```
+
+
+
+```{r}
+VarCorr(m01)
+confint(m01)
+```
+
+```{r}
+m02 <- lmer(log(subjective_response_time_ms) ~ subjective_response  + (1 + subjective_response | subject), data = df_no_outliers)
+
+summary(m02)
+r.squaredGLMM(m02)
+```
+
+```{r}
+VarCorr(m02)
+confint(m02, method = "Wald")
+```
+
+```{r}
+df_no_outliers$objective_response_time_ms
+```
+
+
+```{r}
+m03 <- lmer(log(subjective_response_time_ms) ~ subjective_response + staircase_number * fixation_duration_ms + (1 + subjective_response || subject), data = df_no_outliers)
+
+summary(m03)
+r.squaredGLMM(m03)
+```
+
+```{r}
+VarCorr(m03)
+confint(m03, method = "Wald")
+```
+
+```{r}
+m01o <- lmer(log(objective_response_time_ms) ~ subjective_response  + (1 | subject), data = df_no_outliers)
+
+summary(m01o)
+r.squaredGLMM(m01o)
+```
+
+```{r}
+m02o <- lmer(log(objective_response_time_ms) ~ subjective_response  + (1 + subjective_response | subject), data = df_no_outliers)
+
+summary(m02o)
+r.squaredGLMM(m02o)
+```
+
+
+```{r}
+m01c <- lmer(log(subjective_response_time_ms) ~ subjective_response + objective_response_time_ms + (1 | subject), data = df_no_outliers)
+
+summary(m01c)
+r.squaredGLMM(m01c)
+```
+
+```{r}
+m02c <- lmer(log(subjective_response_time_ms) ~ subjective_response + log(objective_response_time_ms) + staircase_number + (1 + subjective_response |subject), data = df_no_outliers)
+
+summary(m02c)
+r.squaredGLMM(m02c)
+```
+
+```{r}
+m03c <- lmer(log(subjective_response_time_ms) ~ subjective_response + objective_response_time_ms + staircase_number + (1 + subjective_response |subject), data = df_no_outliers)
+
+summary(m02c)
+r.squaredGLMM(m02c)
+```
+
+
+```{r}
+m04c <- lmer(log(subjective_response_time_ms) ~ subjective_response + staircase_number + (1 + subjective_response |subject), data = df_no_outliers)
+
+summary(m04c)
+r.squaredGLMM(m04c)
+```
+
+
+```{r}
+VarCorr(m02c)
+confint(m02c, method = "Wald")
+isSingular(m02c)
+```
+
+```{r}
+AIC(m04c, m02c)
+BIC(m04c, m02c)
+```
+
+
+```{r}
+m06c <- lmer(log(subjective_response_time_ms) ~ subjective_response * log(objective_response_time_ms) + target_contrast + staircase_number + (1 + subjective_response |subject), data = df_no_outliers)
+```
+
+
+
+```{r}
+m05c <- lmer(log(subjective_response_time_ms) ~ subjective_response * objective_response * log(objective_response_time_ms) + target_contrast + staircase_number + ( subjective_response |subject), data = df_no_outliers)
+
+summary(m05c)$coefficients
+r.squaredGLMM(m05c)
+```
+
+
+```{r}
+AIC(m05c, m02c)
+BIC(m05c, m02c)
+AIC(m05c, m06c)
+BIC(m05c, m06c)
+```
+
+```{r}
+VarCorr(m05c)
+confint(m05c, method = "Wald")
+isSingular(m05c)
+```
+
+
+```{r}
+df_no_outliers%>%
+  ggplot(aes(x=subjective_response, y= subjective_response_time_ms,  colour = as.factor(subjective_response)))+
+  geom_boxplot(
+    outlier.shape = NA,
+    alpha = 0.25
+  ) +
+  geom_jitter(
+    width = 0.12,
+    alpha = 0.35,
+    size = 1.5
+  ) +
+  facet_wrap(~ subject) +
+  scale_y_log10() +
+  labs(
+    x = "Perceptual Awareness Scale (PAS)",
+    y = "Observed subjective reporting time (ms, log scale)",
+    title = "Observed reporting times by participant"
+  ) +
+  theme_classic(base_size = 12)
+```
+
+
+```{r}
+cov(df_no_outliers$objective_response_time_ms, df_no_outliers$subjective_response_time_ms)
+cor.test(df_no_outliers$objective_response_time_ms, df_no_outliers$subjective_response_time_ms)
+
+
+```
+
+```{r}
+print(coef(m05c)[[1]][12])
+print(length(coef(m05c)))
+```
+
+
+```{r}
+df_no_outliers%>%
+  ggplot(aes(x=log(objective_response_time_ms), y=log(subjective_response_time_ms), colour = subjective_response))+
+  geom_point(alpha=0.5)+
+  facet_wrap(~subject)+
+  theme_minimal()
+```
+
+
+```{r}
+m07c <- lmerTest::lmer(log(subjective_response_time_ms) ~ subjective_response * objective_response + target_contrast + as.factor(staircase_number) + (subjective_response |subject), data = df_no_outliers)
+
+summary(m07c)$coefficients
+r.squaredGLMM(m07c)
+```
+```{r}
+library(lmerTest)
+
+anova(m07c, type = 3)
+```
+
+
+```{r}
+anova(m07c)
+```
+
+
+```{r}
+library(multcomp)
+```
+
+
+```{r}
+contrast_vector <- matrix(c(0,0,0,0,0,-1,1,0), nrow = 1)
+gh <- glht(m07c, linfct = mcp(subjective_response = "Tukey"))
+summary(gh)
+```
+
+```{r}
+# 1. Calculate predicted values
+# Including random effects: participant-specific predictions
+df_no_outliers$predicted <- predict(m07c)
+
+# Excluding random effects: fixed-effect predictions
+df_no_outliers$predicted_fixed <- predict(
+  m07c,
+  re.form = NA
+)
+
+
+# 2. Calculate mean measured and predicted RT for each participant and PAS level
+plot_data <- df_no_outliers %>%
+  group_by(subject, subjective_response) %>%
+  summarise(
+    mean_rt = mean(log(subjective_response_time_ms), na.rm = TRUE),
+    mean_predicted = mean(predicted, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+# 3. Calculate mean fixed-effect predictions for each PAS level
+fixed_effect <- df_no_outliers %>%
+  group_by(subjective_response) %>%
+  summarise(
+    mean_predicted_fixed = mean(predicted_fixed, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+# 4. Create plot
+plot_fin <- ggplot(
+  plot_data,
+  aes(x = subjective_response, group = 1)
+) +
+
+  # Measured response times
+  geom_point(
+    aes(y = mean_rt, color = "Measured"),
+    size = 2.5
+  ) +
+  geom_line(
+    aes(y = mean_rt, color = "Measured"),
+    linewidth = 0.7
+  ) +
+
+  # Participant-specific predicted response times
+  geom_point(
+    aes(y = mean_predicted, color = "Estimated"),
+    size = 2.5
+  ) +
+  geom_line(
+    aes(y = mean_predicted, color = "Estimated"),
+    linewidth = 0.7
+  ) +
+
+  # Population-level fixed-effect predictions
+  geom_line(
+    data = fixed_effect,
+    aes(
+      x = subjective_response,
+      y = mean_predicted_fixed,
+      color = "Fixed Effect",
+      group = 1
+    ),
+    linewidth = 1,
+    linetype = "dashed",
+    inherit.aes = FALSE
+  ) +
+
+  # Separate panel for each participant
+  facet_wrap(~subject) +
+
+  # Labels
+  labs(
+    title = "Measured vs Estimated Response Times",
+    x = "Perceptual Awareness Scale (PAS)",
+    y = "Log Response Time",
+    color = "Type"
+  ) +
+
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5)
+  )
+
+# Display plot
+plot_fin
+```
+
